@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador de Arquitetura: Polling vs CQN</title>
+    <style>
+        :root {
+            --bg: #0f172a;
+            --panel: #1e293b;
+            --text: #f8fafc;
+            --primary: #3b82f6;
+            --success: #10b981;
+            --warning: #f59e0b;
+            --danger: #ef4444;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+
+        .controls {
+            background-color: var(--panel);
+            padding: 20px;
+            border-radius: 12px;
+            display: flex;
+            gap: 30px;
+            margin-bottom: 40px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        select, input[type="range"] {
+            padding: 8px;
+            border-radius: 6px;
+            border: 1px solid #475569;
+            background: #334155;
+            color: white;
+            cursor: pointer;
+        }
+
+        .stats {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 40px;
+        }
+
+        .stat-box {
+            background-color: var(--panel);
+            padding: 15px 25px;
+            border-radius: 8px;
+            text-align: center;
+            min-width: 150px;
+            border-left: 4px solid var(--primary);
+        }
+
+        .stat-value {
+            font-size: 24px;
+            font-weight: bold;
+            margin-top: 5px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .architecture {
+            position: relative;
+            width: 800px;
+            height: 300px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background-color: var(--panel);
+            border-radius: 12px;
+            padding: 0 40px;
+            box-sizing: border-box;
+            overflow: hidden;
+        }
+
+        .node {
+            background-color: #334155;
+            border: 2px solid #475569;
+            padding: 20px;
+            border-radius: 12px;
+            width: 140px;
+            text-align: center;
+            z-index: 10;
+            position: relative;
+            transition: all 0.2s;
+        }
+
+        .node h3 { margin: 0 0 10px 0; font-size: 16px; }
+        .node p { margin: 0; font-size: 12px; color: #94a3b8; }
+
+        .db-highlight {
+            border-color: var(--warning) !important;
+            box-shadow: 0 0 20px rgba(245, 158, 11, 0.6);
+            transform: scale(1.05);
+        }
+
+        /* Animação dos pacotes de rede */
+        .packet {
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            z-index: 5;
+            transition: all 0.5s linear;
+            pointer-events: none;
+        }
+
+        .explanation {
+            margin-top: 20px;
+            max-width: 800px;
+            background-color: var(--panel);
+            padding: 20px;
+            border-radius: 12px;
+            line-height: 1.6;
+            font-size: 15px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <h1>Simulador: Polling vs CQN (Push)</h1>
+        <p>Demonstração de carga de rede e processamento em arquiteturas de tempo real.</p>
+    </div>
+
+    <div class="controls">
+        <div class="control-group">
+            <label for="modeSelect">Arquitetura:</label>
+            <select id="modeSelect">
+                <option value="polling">Polling Tradicional (Pull)</option>
+                <option value="cqn">CQN / Notificação (Push)</option>
+            </select>
+        </div>
+        <div class="control-group">
+            <label for="clientsInput">Clientes Simultâneos: <span id="clientsVal">100</span></label>
+            <input type="range" id="clientsInput" min="10" max="1000" step="10" value="100">
+        </div>
+        <div class="control-group">
+            <label for="dbUpdateInput">Updates no Banco: <span id="dbUpdateVal">a cada 3s</span></label>
+            <input type="range" id="dbUpdateInput" min="1" max="10" step="1" value="3">
+        </div>
+    </div>
+
+    <div class="stats">
+        <div class="stat-box" style="border-color: var(--danger)">
+            <div>Queries Executadas</div>
+            <div class="stat-value" id="queriesCount">0</div>
+        </div>
+        <div class="stat-box" style="border-color: var(--warning)">
+            <div>Carga no Banco (Req/s)</div>
+            <div class="stat-value" id="rpsCount">0</div>
+        </div>
+        <div class="stat-box" style="border-color: var(--success)">
+            <div>Updates Entregues</div>
+            <div class="stat-value" id="updatesCount">0</div>
+        </div>
+    </div>
+
+    <div class="architecture" id="archCanvas">
+        <div class="node" id="node-clients">
+            <h3>Clientes</h3>
+            <p>Navegadores / Apps</p>
+        </div>
+        <div class="node" id="node-server">
+            <h3>Backend</h3>
+            <p>Node.js / Java</p>
+        </div>
+        <div class="node" id="node-db">
+            <h3>Banco de Dados</h3>
+            <p>Oracle (Tabela Ativos)</p>
+        </div>
+    </div>
+
+    <div class="explanation" id="explanationText">
+        <strong>Modo Polling:</strong> O servidor é forçado a perguntar ao banco de dados continuamente se houve alguma alteração. A carga gerada no banco (Req/s) é altíssima e ininterrupta, mesmo quando nenhum dado mudou. É um desperdício massivo de CPU, banda de rede e conexões (pool).
+    </div>
+
+    <script>
+        // Aguarda todo o HTML carregar antes de iniciar o script
+        document.addEventListener('DOMContentLoaded', () => {
+
+            // Mapeamento de Elementos do DOM
+            const archCanvas = document.getElementById('archCanvas');
+            const nodeClients = document.getElementById('node-clients');
+            const nodeServer = document.getElementById('node-server');
+            const nodeDb = document.getElementById('node-db');
+
+            const modeSelect = document.getElementById('modeSelect');
+            const clientsInput = document.getElementById('clientsInput');
+            const dbUpdateInput = document.getElementById('dbUpdateInput');
+
+            const clientsVal = document.getElementById('clientsVal');
+            const dbUpdateVal = document.getElementById('dbUpdateVal');
+            const explanationText = document.getElementById('explanationText');
+
+            const queriesCountEl = document.getElementById('queriesCount');
+            const rpsCountEl = document.getElementById('rpsCount');
+            const updatesCountEl = document.getElementById('updatesCount');
+
+            // Estado da simulação
+            let mode = 'polling';
+            let clients = 100;
+            let dbUpdateSeconds = 3;
+
+            let queriesTotal = 0;
+            let requestsPerSecond = 0;
+            let updatesTotal = 0;
+
+            let pollingIntervalId = null;
+            let dbUpdateIntervalId = null;
+
+            // Função para atualizar os valores dos controles
+            const updateValues = () => {
+                clients = parseInt(clientsInput.value, 10);
+                dbUpdateSeconds = parseInt(dbUpdateInput.value, 10);
+
+                clientsVal.innerText = clients;
+                dbUpdateVal.innerText = `a cada ${dbUpdateSeconds}s`;
+
+                restartSimulation();
+            };
+
+            // Função para trocar o modo arquitetural
+            const changeMode = () => {
+                mode = modeSelect.value;
+
+                if (mode === 'polling') {
+                    explanationText.innerHTML = "<strong>Modo Polling:</strong> O servidor é forçado a perguntar ao banco de dados continuamente se houve alguma alteração. A carga gerada no banco (Req/s) é altíssima e ininterrupta, mesmo quando nenhum dado mudou. É um desperdício massivo de CPU, banda de rede e conexões (pool).";
+                } else {
+                    explanationText.innerHTML = "<strong>Modo CQN (Push):</strong> O servidor registra a query no banco apenas uma vez e fica em silêncio absoluto. O Banco trabalha com capacidade livre. Apenas quando ocorre um UPDATE real nos dados, o Banco notifica o Servidor proativamente, que repassa aos clientes via WebSocket.";
+                }
+
+                queriesTotal = 0;
+                updatesTotal = 0;
+                updateCounters();
+                restartSimulation();
+            };
+
+            // Event Listeners (Isso evita os bloqueios do file:///)
+            modeSelect.addEventListener('change', changeMode);
+            clientsInput.addEventListener('input', updateValues);
+            dbUpdateInput.addEventListener('input', updateValues);
+
+            // Animação de pacotes na tela
+            const sendPacket = (fromNode, toNode, color, isHeavy = false) => {
+                const packet = document.createElement('div');
+                packet.className = 'packet';
+                packet.style.backgroundColor = color;
+
+                if (isHeavy) {
+                    packet.style.width = '14px';
+                    packet.style.height = '14px';
+                    packet.style.boxShadow = `0 0 12px ${color}`;
+                }
+
+                const fromRect = fromNode.getBoundingClientRect();
+                const toRect = toNode.getBoundingClientRect();
+                const canvasRect = archCanvas.getBoundingClientRect();
+
+                // Calcula posições baseadas no canvas container
+                const startX = (fromRect.left + fromRect.width / 2) - canvasRect.left;
+                const startY = (fromRect.top + fromRect.height / 2) - canvasRect.top;
+                const endX = (toRect.left + toRect.width / 2) - canvasRect.left;
+                const endY = (toRect.top + toRect.height / 2) - canvasRect.top;
+
+                // Variação visual para os pacotes não andarem em linha perfeitamente reta
+                const offset = (Math.random() - 0.5) * 60;
+
+                packet.style.left = `${startX}px`;
+                packet.style.top = `${startY + offset}px`;
+
+                archCanvas.appendChild(packet);
+
+                // Reflow
+                void packet.offsetWidth;
+
+                // Move
+                packet.style.left = `${endX}px`;
+                packet.style.top = `${endY + offset}px`;
+
+                // Remove do DOM
+                setTimeout(() => packet.remove(), 500);
+            };
+
+            // Simula uma alteração real no banco de dados (ex: Trade na Bolsa)
+            const triggerDbUpdate = () => {
+                nodeDb.classList.add('db-highlight');
+                setTimeout(() => nodeDb.classList.remove('db-highlight'), 500);
+
+                updatesTotal++;
+                updatesCountEl.innerText = updatesTotal;
+
+                if (mode === 'cqn') {
+                    // CQN Notifica o servidor apenas 1 vez com a mudança
+                    sendPacket(nodeDb, nodeServer, '#3b82f6', true);
+
+                    // Servidor faz o broadcast para os navegadores conectados
+                    setTimeout(() => {
+                        const packetsToSend = Math.min(clients, 25); // Limite visual
+                        for(let i=0; i < packetsToSend; i++) {
+                            setTimeout(() => sendPacket(nodeServer, nodeClients, '#10b981'), Math.random() * 250);
+                        }
+                    }, 500);
+                }
+            };
+
+            // Simula o loop constante do Polling
+            const executePolling = () => {
+                queriesTotal += clients;
+                requestsPerSecond = clients;
+
+                const visualPackets = Math.max(1, Math.floor(clients / 20));
+
+                for(let i=0; i < Math.min(visualPackets, 12); i++) {
+                    setTimeout(() => {
+                        sendPacket(nodeServer, nodeDb, '#ef4444'); // Pergunta (Vermelho)
+                        setTimeout(() => {
+                            sendPacket(nodeDb, nodeServer, '#94a3b8'); // Resposta sem alteração (Cinza)
+                        }, 500);
+                    }, Math.random() * 800);
+                }
+                updateCounters();
+            };
+
+            // Atualiza os painéis numéricos
+            const updateCounters = () => {
+                queriesCountEl.innerText = queriesTotal.toLocaleString('pt-BR');
+                if (mode === 'cqn') {
+                    rpsCountEl.innerText = '≈ 0';
+                } else {
+                    rpsCountEl.innerText = requestsPerSecond.toLocaleString('pt-BR');
+                }
+            };
+
+            // Gerencia os ciclos da simulação
+            const restartSimulation = () => {
+                if(pollingIntervalId) clearInterval(pollingIntervalId);
+                if(dbUpdateIntervalId) clearInterval(dbUpdateIntervalId);
+
+                // O Banco sempre recebe dados do mercado, independente da arquitetura de leitura
+                dbUpdateIntervalId = setInterval(triggerDbUpdate, dbUpdateSeconds * 1000);
+
+                if (mode === 'polling') {
+                    pollingIntervalId = setInterval(executePolling, 1000);
+                } else {
+                    requestsPerSecond = 0;
+                    updateCounters();
+                }
+            };
+
+            // Bootstrap
+            restartSimulation();
+        });
+    </script>
+</body>
+</html>

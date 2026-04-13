@@ -1,0 +1,10 @@
+{
+  "name": "poc-postgres-cqn",
+  "version": "1.0.0",
+  "description": "PoC de Notificação Push com PostgreSQL",
+  "main": "index.js",
+  "type": "module",
+  "dependencies": {
+    "pg": "^8.11.3"
+  }
+}
